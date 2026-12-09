@@ -1,216 +1,306 @@
 <div align="center">
 
-# ♞ ChessFritz
+# ChessFritz
 
-### The offline chess workstation for Windows: review your games, train on your own mistakes, and play Stockfish, Maia or Lc0, all on your own computer.
+**An offline-first chess analysis, training and play workstation for Windows.**
+*Engine-verified game review, human-move modelling, repertoire training, camera-based board recognition and live Lichess play, in one local application.*
 
-[![Download](https://img.shields.io/badge/Download-Windows%20installer-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Warfare322-rook/ChessFritz-downloads/releases/latest)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?style=for-the-badge)
-![Offline](https://img.shields.io/badge/works-100%25%20offline-8957e5?style=for-the-badge)
-![Engines](https://img.shields.io/badge/engines-Stockfish%2019%20%7C%20Maia%20%7C%20Lc0-f0883e?style=for-the-badge)
+[![Download](https://img.shields.io/badge/Download-v0.1.0%20for%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Warfare322-rook/ChessFritz-downloads/releases/latest)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D6?style=for-the-badge)
+![Offline](https://img.shields.io/badge/runtime-offline--first-8957e5?style=for-the-badge)
+![Stack](https://img.shields.io/badge/stack-Tauri%20%C2%B7%20Rust%20%C2%B7%20React%20%C2%B7%20TypeScript-f0883e?style=for-the-badge)
 
-<img src="docs/screenshots/review.png" alt="ChessFritz Game Review with engine-verified explanations" width="100%">
+<img src="docs/screenshots/review.png" alt="ChessFritz Game Review: engine-verified explanation with evidence lines" width="100%">
 
 </div>
 
+> This repository hosts the **release builds and documentation**. The sections below describe the system design, the methods behind each subsystem, how each one was checked, and its known limits.
+
+## Contents
+
+1. [Abstract](#abstract)
+2. [Design goals](#design-goals)
+3. [System architecture](#system-architecture)
+4. [Subsystems](#subsystems)
+   - [Game Review](#41-game-review)
+   - [Analysis Studio](#42-analysis-studio)
+   - [Engine votes and kibitzers](#43-engine-votes-and-kibitzers)
+   - [Human-move modelling](#44-human-move-modelling)
+   - [Play, sparring and coaching](#45-play-sparring-and-coaching)
+   - [Opening book and repertoire training](#46-opening-book-and-repertoire-training)
+   - [Puzzles and training](#47-puzzles-and-training)
+   - [Board recognition (camera and images)](#48-board-recognition)
+   - [Live Lichess play](#49-live-lichess-play)
+   - [Browser extension](#410-chessfritz-vision-browser-extension)
+   - [Engine Arena](#411-engine-arena)
+   - [Databases, studies and player statistics](#412-databases-studies-and-player-statistics)
+5. [Evaluation](#evaluation)
+6. [Reproducibility and testing](#reproducibility-and-testing)
+7. [Privacy and fair play](#privacy-and-fair-play)
+8. [Known limitations](#known-limitations)
+9. [Installation](#installation)
+10. [References and acknowledgements](#references-and-acknowledgements)
+
 ---
 
-## Why ChessFritz?
+## Abstract
 
-Most chess tools send your games to a website. **ChessFritz keeps everything on your PC.** Import your games, let a real engine check every move, and get plain-language explanations of *why* a move was good or bad, with arrows drawn straight on the board. Then turn your own mistakes into puzzles, drill your weak spots, and play against engines that fit your level.
+Most chess software either runs a single engine behind a web service or exposes raw evaluation numbers without explaining them. ChessFritz is a desktop system that combines **several independent sources of chess knowledge** (a classical alpha-beta engine, neural policy networks trained on human games, an opening book built from millions of master games, and tablebases) and uses them to **explain** positions, not only score them.
 
-- **Private and offline.** Your games, analysis and training never leave your computer. The only optional online feature is Lichess.
-- **Engine-verified, never invented.** Puzzles, labels and tactics come from engine analysis of *your* games. Anything that could not be verified is labelled as such.
-- **Everything in one place.** Review, analysis board, play (including Lichess and a real board with a camera), puzzles, a HIARCS opening book, repertoire training, endgames, databases, studies, engine matches and player statistics.
-- **Easy install.** One installer with Stockfish, Maia and the runtime it needs bundled. No Python, no browser components to hunt down.
+Every user-facing claim is tied to evidence. A move is labelled *Brilliant* only after the engine has verified the sacrifice. A puzzle exists only if Stockfish confirmed the tactic in a real game. A coach explanation is built from engine lines and checked against them before it is shown. Where a claim could not be verified, the interface says so.
+
+The application is **offline-first**: analysis, training, vision models and engines all run on the local machine. The only network features are optional ones (Lichess play and the Lichess opening explorer).
+
+## Design goals
+
+| Goal | How it is met |
+|---|---|
+| **Evidence over assertion** | Labels, puzzles and explanations are generated from engine lines and re-checked against them. Unverifiable items are marked as such. |
+| **Local-first and private** | Local SQLite storage, local engines, local neural inference. No account and no telemetry. |
+| **Responsiveness** | Long analyses run on native threads, persist position by position and resume after a restart. |
+| **Fair play by construction** | During a live game against a human, engine access is **refused in the native layer**, not hidden in the UI. |
+| **Verifiability** | Each subsystem has automated tests and, where it matters, a benchmark harness with a written report. |
+
+## System architecture
+
+```mermaid
+flowchart LR
+  subgraph UI["Front end: React + TypeScript (WebView2)"]
+    R[Review] --- S[Analysis Studio] --- P[Play and Practice]
+    T[Training] --- A[Arena] --- D[Databases and Studies]
+    V[Vision: camera and image reader]
+  end
+  subgraph Native["Back end: Rust (Tauri)"]
+    Q[(SQLite store)]
+    W[Analysis worker threads]
+    L[Lichess Board API client]
+    G[Fair-play lock]
+  end
+  subgraph Engines["Separate processes"]
+    SF[Stockfish 19]
+    LC[Lc0 + Maia networks]
+    X[Any UCI engine]
+  end
+  subgraph Data["Local data"]
+    B[HIARCS opening book]
+    TB[Tablebases]
+    PZ[Lichess puzzle DB]
+  end
+  UI -- IPC --> Native
+  Native --> Engines
+  Native --> Data
+  G -. blocks engines in live games .-> Engines
+  V -- ONNX Runtime Web --> M[(Square classifier)]
+```
+
+- **Front end:** React and TypeScript in a WebView2 shell. Vision runs in TypeScript with ONNX Runtime Web, so no Python or OpenCV is needed at runtime.
+- **Back end:** Rust (Tauri 2). It owns persistence (SQLite), long-running analysis, engine process management, the Lichess client and the fair-play lock.
+- **Engines:** Stockfish 19, Lc0 with Maia networks, and any UCI engine you add. They run as **separate processes**; they are never linked into the application.
+- **Packaging:** an NSIS installer that bundles the engines, networks and a private WebView2 runtime, so the target machine needs nothing preinstalled.
 
 ---
 
-## Features
+## Subsystems
 
-### 🔍 Game Review
+### 4.1 Game Review
+
 <img src="docs/screenshots/review.png" alt="Game Review" width="100%">
 
-- Import PGN files (or connect Lichess) and review any game at **Quick, Deep or Maximum** depth.
-- Every move is graded by expected points: **Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder**.
-- **Evidence-verified Brilliant moves**: sacrifices are checked by the engine before they earn the label, and a brilliant move gets a celebration on the board.
-- **Guided mode** explains each key moment in plain language; **Expert mode** shows the engine lines.
-- Arrows and marks show the punishing reply, the better move, hanging pieces, pins, forks, skewers and mates. Hover the phrases in the explanation to see them drawn.
-- An **evaluation graph** with every critical moment, per-player **accuracy**, opening names and ECO codes.
-- **Coach explanations** with fact-checking, and **Read aloud**.
-- **Highlights** (ChessBase-style auto annotate) and **Export annotated PGN** that Chess.com and Lichess can draw.
-- Analysis runs in a native thread, is saved position by position and survives a restart.
+Games are imported from PGN, Chess.com or Lichess and analysed at **Quick, Deep or Maximum** depth.
 
-### 🧪 Analysis Studio
-<img src="docs/screenshots/studio.png" alt="Analysis Studio" width="100%">
+- **Move grading by expected points.** Each move is graded from win probability, not centipawns: *Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder*.
+- **Evidence-verified Brilliant moves.** A candidate sacrifice is re-searched before it earns the label, so the label is not a heuristic guess.
+- **Accuracy** uses the published Lichess method, reported as *ChessFritz Accuracy*. It is not Chess.com's CAPS2 and is not a cheating verdict.
+- **Explanations** (Guided mode) are built from the engine's own lines and fact-checked against them. Expert mode shows the raw lines. Hover any phrase to see the idea drawn on the board.
+- **Board annotation:** punishing replies, better moves, hanging pieces, pins, forks, skewers, discovered attacks and mates are drawn as arrows and marks.
+- **Evaluation graph** with critical moments, opening names and ECO codes, optional **Syzygy tablebase** support, **Read aloud**, and **annotated PGN export** (`[%cal]` / `[%csl]`) that Chess.com and Lichess render.
+- Analysis runs in a **native thread** and is persisted per position, so it survives minimising the window and restarting the application.
 
-- Play any move on the board and see it labelled **live** with the same rules as Game Review.
-- Switch between lenses on one board: **Coach, Human, Plan, Heatmap and Tal**.
-- **Maia human-move predictions** for ratings from 600 to 2600: see what players of your level would actually play.
-- **Ask Coach**: type a question about the position ("Why not Nf3?") and get the idea first, with moves you can hover to see on the board.
-- **Position Atlas**: a positional strategy map covering structures, plans, pawn breaks and routes.
-- **Tal Lab**: a sacrifice system that grades attacks as *Sound*, *Tal* or *Unsound*.
-- **Engine agreement votes** across several engines, and Fritz-style **Kibitzers**.
-- **Load Position** from an image (screenshot), FEN, PGN or the setup dialog.
+No performance rating is shown, because no calibrated model exists for one.
 
-<img src="docs/screenshots/kibitzers.png" alt="Kibitzers" width="100%">
+### 4.2 Analysis Studio
 
-### ⚔️ Play and Practice
-<img src="docs/screenshots/play.png" alt="Play and practice" width="100%">
+<img src="docs/screenshots/studio.png" alt="Analysis Studio with coach, human, plan, heatmap and Tal lenses" width="100%">
 
-- Play **Maia** (human-like at ratings you choose), **Stockfish** at typed Elo levels, or **Lc0** with bundled Maia nets.
-- **Coach mode**: coaches chime in as you play, each with their own voice.
-- **Practice mode** with takebacks, hints (idea, then piece, then move) and *Show threats*.
-- **Hand and Brain** mode with a partner.
-- Finished games are saved to your library and can be reviewed in one click.
+A single board with five **lenses** that each answer a different question:
 
-### 📖 HIARCS Opening Book
-- A bundled **HIARCS opening book** covers **2,839 named openings in 135 families**, each with the number of games, White/draw/Black results and average player rating.
-- Search by name, ECO code or moves, and sort by popularity or ECO.
-- Open any opening to see the book's moves, ranked by how often they were played and how well they scored.
-- **Turn any book opening into a course** of main lines, trained with Learn, Practise and spaced repetition.
-- **Drill against the book**: the opponent answers with book moves (weighted by how often they were played) or with real Lichess games at a rating you pick. Every move you make is graded: *Main move*, *Book alternative*, *Rare book move* or *Out of book*.
-- The same book powers the **Book** label in Game Review and the opening explorer in the Analysis Studio.
+| Lens | Question it answers |
+|---|---|
+| **Coach** | What is happening, and why? Ask in plain text ("Why not Nf3?"); the answer leads with the idea and links to board demonstrations. |
+| **Human** | What would players of a given rating actually play? (Maia) |
+| **Plan** | What are the strategic ideas? (**Position Atlas**: structures, pawn breaks, routes) |
+| **Heatmap** | Which legal moves are traps, and which are hidden gems? |
+| **Tal** | Is this sacrifice *Sound*, *Tal-style* or *Unsound*? (**Tal Lab**) |
 
-### 🎯 Opening Training and Your Repertoire
-- Press **"Add this line to my repertoire"** on the Analysis Board to save any line to a course of your own, for White or Black.
-- **My opening courses** collects your repertoire next to the built-in courses and drills it with **Learn, Practise and spaced repetition**.
-- The Home page shows **opening lines due today**, so a few minutes a day keeps your repertoire fresh.
-- An **Opening library** explains every opening with its plans, typical ideas and key lines.
-- Track **how each of your openings scores** in Players and statistics.
-
-### 🌐 Play on Lichess
-- Connect your Lichess account with one click and **play real, live games** inside ChessFritz: pick a time control and play casual or rated.
-- Finished games are **saved and reviewed automatically**, with flip-clock timing and clock times in the move list.
-- Built for fairness: while a live game is running, engine help (analysis, hints, coach, Maia, explorer, tablebases and book) is **locked**.
-
-### 📷 Play on a Real Board (Camera Board Recognition)
-- Play **Lichess games on your physical chess board**: a camera watches the board, recognises every move you make and plays it on Lichess for you.
-- A built-in **neural network reads each square** on your computer, with no cloud service and no Python to install.
-- **Finds the board automatically**, or you can click its four corners. Works with an **overhead or an angled camera**.
-- Detected moves are sent at once and **spoken aloud**, so you never have to look at the screen. Promotions are auto-queened.
-- You copy your opponent's reply onto the board, and ChessFritz warns you if the board and the game drift apart.
-
-### 🖼️ Board Recognition From Images and Screenshots
-- **Load Position** turns a **screenshot or a book diagram into a playable position**: paste, drag and drop, pick a file, or use the built-in screen **Snip** tool.
-- Also loads from FEN, PGN or a Lichess-style **board editor** (piece trays, side to move, castling, en passant).
-- Engines start switched off after loading, so you can step through and think first.
-
-### 🧩 ChessFritz Vision (Browser Extension)
-- A companion **Chromium extension** reads the board on any web page, video or book diagram, and shows the best moves as **arrows right on the page**.
-- **Snapshot** mode for a single position, **Live** mode for videos and games in progress.
-- Runs **Stockfish and Maia entirely in the browser**, with one-click **Open in Lichess / Chess.com**.
-- Reads the board's orientation from its coordinates and understands many piece sets.
-- Fair play built in: engine help is blocked on live games against humans.
-- **Read aloud** mode for eyes-closed puzzles: it speaks the position and you answer by voice.
-
-### 🗳️ Engine Votes
-- Run **several engines at once** (Stockfish, Maia, Lc0, any UCI engine) and see where they **agree**: each candidate move gets one arrow with a **vote count**, so consensus moves stand out immediately.
-- Hover any engine line to see it played out on a small board, with figurine notation.
-- The evaluation bar can switch between views, and each engine keeps its own settings and profile.
-- Works in the Analysis Studio and inside Studies.
-
-### 📥 Import Games and Puzzles
-- **Import games** from Chess.com, Lichess or any PGN file, then review them or turn them into puzzles.
-- **Install the full Lichess puzzle database** (about 6 million puzzles) from inside the app, with no command line.
-- Puzzles from your own games are verified by Stockfish and sorted by theme; a weakness profile picks the ones you need most.
-
-### 📚 Studies
-- Build **Studies** with chapters, comments, arrows, highlights and interactive lessons.
-- A **study workspace** with rail tabs, **multi-engine votes**, tactic walk-throughs, autoplay, clocks and a database tab.
-- **Notes float on the board** and each move can carry one mark badge from a custom icon set.
-- **Export PGN** and import Lichess studies by link.
-
-### 🏆 Engine Arena
-<img src="docs/screenshots/arena-live.png" alt="Engine Arena" width="100%">
-
-- Run **matches and tournaments** between any UCI engines on a real clock: round robin, knockout and more.
-- Watch several boards at once, resume interrupted events, and save results as PGN.
-- Built-in **test sets and benchmarks**, plus standings and rating tables.
-
-<img src="docs/screenshots/arena-tournament.png" alt="Tournament standings" width="100%">
-
-### 🧩 Puzzles From Your Own Games
-- **Generate Puzzles** from the mistakes in your games or your opponents' games. Each puzzle is checked by Stockfish.
-- Alternative winning moves are recognised ("Also winning").
-- The **Lichess puzzle database** (millions of puzzles) can be installed inside the app.
-- **For you**: puzzles picked from your own weakness profile, plus timed runs and a training streak.
-- Themed puzzle sets using detectors aligned with Lichess.
-
-### 📚 Learn
-- **Opening courses** with spaced repetition.
-- **Endgame drills**: 77 topics, with positions checked against tablebases.
-- **Positional Trainer** with hundreds of strict, hand-checked exercises, and coaches that explain your misses.
-- **Coordinates trainer**: find and name squares against the clock.
-
-<img src="docs/screenshots/coordinates.png" alt="Coordinates trainer" width="100%">
-
-### 📈 Players and Statistics
-- Search a player by username and get a **full report** built from their analysed games.
-- Skills, phases, openings, pieces, tactics and game shapes, with **performance-based part ratings**.
-- **Prep workspace**: a per-player explorer and games list, with an engine evaluation column.
-
-### 🗄️ Databases and Studies
-<img src="docs/screenshots/databases.png" alt="Database Manager" width="100%">
-
-- A ChessBase-style **Database Manager**: open, search, copy and export game collections, with `.cfdb` database files and a fast native importer.
-- **Studies** with chapters, comments, arrows and interactive lessons, with multi-engine votes right in the study.
-- Notes float on the board and each move can carry one mark badge.
-
-<img src="docs/screenshots/studies.png" alt="Studies" width="100%">
+Any move played on the board is labelled **live** with the same rules as Game Review. Positions can be loaded from FEN, PGN, a board editor or an image (see [board recognition](#48-board-recognition)). After loading, all engines start switched off so the user can reason first.
 
 <img src="docs/screenshots/ask-coach.png" alt="Ask Coach" width="100%">
 
-### 🛠️ Engine Management
-<img src="docs/screenshots/engine-management.png" alt="Engine Management" width="100%">
+### 4.3 Engine votes and kibitzers
 
-- Add any **UCI engine** and tune its parameters; make Active / Inactive / Delete choices from one dialog.
-- Fritz-style engine profiles and a comparison dock for kibitzers.
+<img src="docs/screenshots/kibitzers.png" alt="Kibitzers and engine comparison" width="100%">
 
-### 💎 More Hidden Features
-- **Learn from mistakes**: replay the exact positions you got wrong in a reviewed game.
-- **Heatmap**: every legal move scored on the board, so traps and hidden gems stand out.
-- **Human moves (Maia)**: see what players of any rating from 600 to 2600 would play.
-- **Hand and Brain** with an engine partner.
-- **Brilliant slam**: a brilliant move lifts the piece off the board with ripples and a thud. Wins and losses have their own game-end effects.
-- **Old-style flip clock** with a wooden case, tick sound and lamp, plus real game clocks in reviews.
-- **Position Atlas, Tal Lab and Prep**: strategy maps, a sacrifice lab and opponent preparation.
-- **Command palette** (`Ctrl+K`) finds any page or action instantly.
+Several engines run side by side as **kibitzers**. Their candidate moves are merged into a single board display: **one arrow per move, with a vote count** showing how many engines chose it. Consensus is visible at a glance, and disagreement is a signal worth investigating.
 
-### ✨ Workspace and Polish
-<img src="docs/screenshots/home.png" alt="Home and tabs" width="100%">
+- Hover any principal variation to see it played out on a small board with figurine notation.
+- Each engine has its own parameters and profile; an Active / Inactive / Delete dialog manages the roster.
+- The same multi-engine votes are available inside **Studies**.
 
-- A **tabbed workspace**: keep several studies, databases and tools open at once.
-- A command palette (`Ctrl+K`) to jump anywhere.
-- Dark theme, 3D buttons, custom piece sets and sounds, motion that respects *Reduce motion*, and layouts tested from small windows up to 1920x1080 at 100 to 150 percent scaling.
-- Colour-blind friendly marks and optional animations.
+<img src="docs/screenshots/engine-management.png" alt="Engine management" width="100%">
+
+### 4.4 Human-move modelling
+
+The **Maia** networks (Maia-1 and Maia-3, including the 5M and 23M variants) predict the move a human of a given rating is likely to play, for ratings from 600 to 2600. This drives:
+
+- *Human moves*: the probability distribution over moves at a chosen rating.
+- *Traps*: positions where a large share of players at a rating would choose a losing move.
+- *Sparring partners*: opponents whose mistakes look human.
+
+Only Maia is presented as human-like. Stockfish opponents are weakened with typed `UCI_Elo` levels and are described as engine play.
+
+### 4.5 Play, sparring and coaching
+
+<img src="docs/screenshots/play.png" alt="Play and practice" width="100%">
+
+- **Opponents:** Maia, Stockfish at typed Elo levels, or Lc0 with bundled Maia networks.
+- **Practice mode:** takebacks, three-step hints (idea, then piece, then move) and *Show threats*, which draws a threat only when the engine confirms it wins material or mates.
+- **Coach mode:** several coaches comment as you play, each with an on-device synthesised voice.
+- **Hand and Brain:** you and a partner (any Maia rating or Stockfish level) share one side; one names the piece, the other chooses the move.
+- Finished games are saved with clock data and can be reviewed in one click.
+
+### 4.6 Opening book and repertoire training
+
+**HIARCS opening book.** A bundled HIARCS book is indexed into a catalogue of **2,839 named openings in 135 families**, each with game counts, White/draw/Black results and average rating.
+
+- Search by name, ECO code or move sequence.
+- Any opening can be converted into a **course of main lines**, trained with Learn, Practise and spaced repetition.
+- **Book drills:** the opponent replies with book moves weighted by how often they were played, or with real Lichess games at a chosen rating. Every move is graded *Main move*, *Book alternative*, *Rare book move* or *Out of book*.
+- The same book supplies the *Book* label in Game Review and the opening explorer, which merges the book, your own databases, your games, masters and Lichess in one tree.
+
+**Personal repertoire.** From the Analysis Board, "Add this line to my repertoire" stores a line in a course of your own, for either colour. Courses are drilled with spaced repetition, and **lines that are due appear on the Home page**. Opening results are tracked per opening in the player statistics.
+
+### 4.7 Puzzles and training
+
+- **Verified puzzles.** Puzzles are generated from mistakes in imported games (yours or opponents'). Each is checked by Stockfish; alternative winning moves are accepted as "Also winning".
+- **Lichess puzzle database.** The full database (about 6 million puzzles) can be installed from inside the application.
+- **Weakness profile.** A "For you" queue prioritises the themes you miss, with timed runs and streaks. Tactic detectors are aligned with the Lichess theme definitions and scored against the Lichess puzzle database.
+- **Endgames:** 77 topics, with positions verified against tablebases.
+- **Positional Trainer:** hundreds of exercises produced by one strict rules module and hand-audited, with coaches that explain misses.
+- **Coordinates trainer** for fast square recognition.
+- **Learn from mistakes:** replay the exact positions you got wrong in a reviewed game.
+
+<img src="docs/screenshots/coordinates.png" alt="Coordinates trainer" width="100%">
+
+### 4.8 Board recognition
+
+Two related capabilities share one vision pipeline.
+
+**Camera play on a physical board.** A camera watches a real board and the system recognises each move.
+
+- **Square classification** is performed by a small neural network (about 0.7 MB ONNX) running on-device with ONNX Runtime Web. The network was trained on the public *chesscog* dataset plus synthetic renders at low viewing angles.
+- **Geometry:** the board is found automatically (corner detection with grid-fit validation) or calibrated by clicking four corners. Overhead and angled cameras are supported.
+- **Move tracking** treats the board as a stream. Each frame is scored against a set of hypotheses (the known game line, the user's own legal moves, a stale position). Evidence is averaged over several frames, and a move is accepted only when it clearly beats every alternative.
+- **Output:** the detected move is sent immediately and spoken aloud. A spoken warning is raised only when at least two squares persistently disagree with the game.
+
+**Image reader.** *Load Position* converts a **screenshot or a book diagram** to a position: paste, drag and drop, file picker, or screen snip. Board orientation is determined from the coordinate labels where present.
+
+### 4.9 Live Lichess play
+
+Connect a Lichess account once and play **real casual or rated games** from inside the application, with a choice of time controls. Games are saved with `[%clk]` data and reviewed automatically. The **fair-play lock** (see [Privacy and fair play](#privacy-and-fair-play)) is enforced in the Rust layer. The camera pipeline above can drive this mode so a physical board plays online.
+
+### 4.10 ChessFritz Vision (browser extension)
+
+A companion **Chromium (Manifest V3) extension** applies the same vision pipeline to the open web.
+
+- **Snapshot** mode for a single position and **Live** mode for videos and games in progress; arrows are drawn directly on the page.
+- **Stockfish 19 (WebAssembly) and Maia run entirely in the browser.** No desktop companion is required.
+- One-click *Open in Lichess* and *Open in Chess.com*.
+- **Read aloud** mode for eyes-closed puzzle practice, using an offline speech recogniser; the spoken answer is checked by Stockfish.
+- Engine help is blocked on live human games.
+
+### 4.11 Engine Arena
+
+<img src="docs/screenshots/arena-live.png" alt="Engine Arena live match" width="100%">
+
+Any UCI engines can play **matches and tournaments** on a real clock: round robin, knockout and fixed schedules, several boards at once, resume after interruption, PGN output and standings. A test-set and benchmark mode supports repeatable comparisons.
+
+<img src="docs/screenshots/arena-tournament.png" alt="Tournament standings" width="100%">
+
+### 4.12 Databases, studies and player statistics
+
+<img src="docs/screenshots/databases.png" alt="Database Manager" width="100%">
+
+- **Database Manager:** open, search, copy and export collections; `.cfdb` files; a native importer built for large databases.
+- **Studies:** chapters, comments, arrows, interactive lessons, multi-engine votes, tactic walk-throughs, autoplay, clocks and a database tab. Notes float on the board and each move can carry one mark badge. Lichess studies can be imported by link.
+
+<img src="docs/screenshots/studies.png" alt="Studies" width="100%">
+
+- **Players and statistics:** a player report built from their analysed games: skills, phases, openings, pieces, tactics and game shapes, with performance-based part ratings. The **Prep** workspace combines a per-player explorer, games list and an engine evaluation column.
+
+<img src="docs/screenshots/home.png" alt="Home and tabbed workspace" width="100%">
+
+The workspace is **tabbed** (several studies, databases and tools open at once) and has a command palette (`Ctrl+K`). Layouts were verified from small windows up to 1920x1080 at 100 to 150 percent display scaling.
 
 ---
 
-## Download
+## Evaluation
 
-Grab the newest Windows installer from the **[Releases page](https://github.com/Warfare322-rook/ChessFritz-downloads/releases/latest)**.
+Figures below come from the project's own benchmark harnesses. They are **development measurements, not independent benchmarks**, and several are on synthetic data, as noted.
 
-1. Download and run the installer.
-2. Open ChessFritz and import a PGN (or pick *Play Maia or Stockfish* to start straight away).
-3. Press **Game Review** and choose Quick, Deep or Maximum.
+| Subsystem | Measurement | Result |
+|---|---|---|
+| Board finding | 120 held-out *chesscog* test renders | Board found in **97.5%**; corners within 3 px in **94%** (median error **0.75 px**) |
+| Camera calibration (synthetic sweep) | Angled and overhead synthetic views | **96.9%** found, **0** wrong, **0** false positives after corner refinement |
+| Orientation from coordinate labels | Real board screenshots, held out | **76 / 76** orientations exact |
+| Move-tracking latency | Benchmark against the earlier tracker | Reduced from about **990 ms** to about **500 ms**, with 0 false warnings in the benchmark |
+| Live Brilliant check | Timing driver | Reduced from about **102 s** to about **37 s** |
+| End-to-end camera play | Automated driver on the packaged app | **38 / 38** checks pass |
+| Load Position | Automated driver on the packaged app | **25 / 25** checks pass |
 
-**Requirements:** Windows 10 or 11 (64-bit). The installer is large (about 1.4 GB) because it bundles Stockfish, Maia and its own web runtime so nothing else needs to be installed.
+Accuracy of the camera pipeline on real-world boards has so far been verified mainly on synthetic and public data. Treat camera play as **beta**.
 
----
+**Agreement with Chess.com labels.** *Brilliant*, *Great* and *Miss* almost always match. *Inaccuracy*, *Mistake* and *Blunder* usually match, but Chess.com uses its own engine, so some moves are legitimately labelled differently.
 
-## Privacy
+## Reproducibility and testing
 
-ChessFritz works fully offline. There is no account, no telemetry and no upload of your games. The only optional network feature is Lichess (the opening explorer and importing your games), and it only runs when you connect it.
+- Unit and integration tests cover review labelling, tactic detection, book courses, tracking, vision geometry and storage.
+- Real-engine regression tests run against the bundled Stockfish.
+- Packaged-application drivers exercise the installed executable end to end (navigation latency, camera, load position, arena, studies).
+- Tactic detectors are scored against the Lichess puzzle database; label rules were tuned against labelled game samples with held-out games kept separate.
+- Releases ship with a published **SHA-256** checksum so you can verify the download.
 
-## Credits and licences
+## Privacy and fair play
 
-ChessFritz bundles [Stockfish](https://stockfishchess.org) (GPL v3, runs as a separate process), Maia and Lc0 networks, and several piece sets, sounds and fonts. Their licences are listed inside the app under **Settings, Credits and licences**. Opening names come from the CC0 [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) dataset. Some bundled assets are non-commercial upstream, so this build is intended for personal use.
+- **Offline-first.** No account, no telemetry and no upload of your games. Optional network use is limited to Lichess features you connect yourself.
+- **Local data.** Everything is stored in a local SQLite database in the application's data folder.
+- **Fair-play lock.** While a live game is in progress, the native layer **refuses** engine analysis, hints, coach, Maia, opening explorer, tablebase and book queries. This is enforced in Rust, not only hidden in the interface. The browser extension applies the same rule to live games against humans.
 
----
+## Known limitations
+
+- Accuracy is *ChessFritz Accuracy* (the Lichess formula), not Chess.com's CAPS2.
+- No performance rating is shown, because no calibrated model exists.
+- Camera play is **beta**; it needs a fixed camera and a clear view of the board. Broadcast video with camera cuts is out of scope.
+- Image reading targets **2D boards and book diagrams**; 3D boards are handled only by the camera path.
+- Some bundled assets are non-commercial or GPL upstream, so this build is intended for **personal use**.
+- Windows 10 or 11 (64-bit) only.
+
+## Installation
+
+1. Download the installer from the **[latest release](https://github.com/Warfare322-rook/ChessFritz-downloads/releases/latest)**.
+2. Optionally verify it against the SHA-256 value on the release page.
+3. Run it. The installer is about **1.4 GB** because it bundles Stockfish, Maia and Lc0 networks and a private WebView2 runtime. Nothing else needs to be installed.
+4. Import a PGN, or start a game against Maia or Stockfish, then open **Game Review**.
+
+## References and acknowledgements
+
+- **Stockfish** (GPL v3), used as a separate process. <https://stockfishchess.org>
+- **Lc0** and the **Maia** project: McIlroy-Young, Sen, Kleinberg and Anderson, *Aligning Superhuman AI with Human Behavior: Chess as a Model System*, KDD 2020.
+- **chesscog**: Wölflein and Arandjelović, *Determining Chess Game State From an Image*, Journal of Imaging, 2021 (dataset used for training the square classifier).
+- **Lichess** open database and puzzle database (CC0), the Lichess accuracy method, and **lichess-org/chess-openings** (CC0) for opening names and ECO codes.
+- **HIARCS** opening book, **Syzygy** tablebases (optional), and the piece sets, sounds and fonts credited in the application under **Settings, Credits and licences**.
 
 <div align="center">
 
-**If ChessFritz helps your chess, please ⭐ star this repository. It helps other players find it.**
+If ChessFritz is useful to you, please consider **starring the repository**. It helps other players find it.
 
 </div>
