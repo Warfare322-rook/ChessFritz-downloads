@@ -33,7 +33,8 @@
    - [Live Lichess play](#49-live-lichess-play)
    - [Browser extension](#410-chessfritz-vision-browser-extension)
    - [Engine Arena](#411-engine-arena)
-   - [Databases, studies and player statistics](#412-databases-studies-and-player-statistics)
+   - [Players and statistics](#413-players-and-statistics)
+   - [Databases and studies](#412-databases-and-studies)
 5. [Evaluation](#evaluation)
 6. [Reproducibility and testing](#reproducibility-and-testing)
 7. [Privacy and fair play](#privacy-and-fair-play)
@@ -140,6 +141,8 @@ Any move played on the board is labelled **live** with the same rules as Game Re
 
 <img src="docs/screenshots/kibitzers.png" alt="Kibitzers and engine comparison" width="100%">
 
+<img src="docs/screenshots/engine-votes.png" alt="Study with three engines voting: one arrow per move with a vote count" width="100%">
+
 Several engines run side by side as **kibitzers**. Their candidate moves are merged into a single board display: **one arrow per move, with a vote count** showing how many engines chose it. Consensus is visible at a glance, and disagreement is a signal worth investigating.
 
 - Hover any principal variation to see it played out on a small board with figurine notation.
@@ -181,10 +184,17 @@ Only Maia is presented as human-like. Stockfish opponents are weakened with type
 
 ### 4.7 Puzzles and training
 
+<img src="docs/screenshots/puzzles-for-you.jpg" alt="Puzzles for you: weakness profile and daily mix" width="100%">
+
 - **Verified puzzles.** Puzzles are generated from mistakes in imported games (yours or opponents'). Each is checked by Stockfish; alternative winning moves are accepted as "Also winning".
+<img src="docs/screenshots/import-games.jpg" alt="Import games: PGN files, pasted text and Lichess" width="100%">
+
+- **Import.** Drop PGN files or paste PGN text, import from Lichess or Chess.com, or open very large files (master databases, Lichess dumps) natively as a database without loading them into memory.
 - **Lichess puzzle database.** The full database (about 6 million puzzles) can be installed from inside the application.
 - **Weakness profile.** A "For you" queue prioritises the themes you miss, with timed runs and streaks. Tactic detectors are aligned with the Lichess theme definitions and scored against the Lichess puzzle database.
-- **Endgames:** 77 topics, with positions verified against tablebases.
+- **Endgame trainer:** 85 topics and 385 positions (pawn, rook, queen, bishop, knight, advanced endgames and checkmates). Every position is checked by a tablebase or Stockfish, and positions you miss come back for spaced practice.
+<img src="docs/screenshots/endgames.jpg" alt="Endgame trainer" width="100%">
+
 - **Positional Trainer:** hundreds of exercises produced by one strict rules module and hand-audited, with coaches that explain misses.
 - **Coordinates trainer** for fast square recognition.
 - **Learn from mistakes:** replay the exact positions you got wrong in a reviewed game.
@@ -206,6 +216,8 @@ Two related capabilities share one vision pipeline.
 
 ### 4.9 Live Lichess play
 
+<img src="docs/screenshots/lichess-play.jpg" alt="Play on Lichess" width="100%">
+
 Connect a Lichess account once and play **real casual or rated games** from inside the application, with a choice of time controls. Games are saved with `[%clk]` data and reviewed automatically. The **fair-play lock** (see [Privacy and fair play](#privacy-and-fair-play)) is enforced in the Rust layer. The camera pipeline above can drive this mode so a physical board plays online.
 
 ### 4.10 ChessFritz Vision (browser extension)
@@ -226,16 +238,41 @@ Any UCI engines can play **matches and tournaments** on a real clock: round robi
 
 <img src="docs/screenshots/arena-tournament.png" alt="Tournament standings" width="100%">
 
-### 4.12 Databases, studies and player statistics
+### 4.12 Databases and studies
 
 <img src="docs/screenshots/databases.png" alt="Database Manager" width="100%">
 
 - **Database Manager:** open, search, copy and export collections; `.cfdb` files; a native importer built for large databases.
+<img src="docs/screenshots/engine-votes.png" alt="Study workspace with engine votes" width="100%">
+
 - **Studies:** chapters, comments, arrows, interactive lessons, multi-engine votes, tactic walk-throughs, autoplay, clocks and a database tab. Notes float on the board and each move can carry one mark badge. Lichess studies can be imported by link.
 
 <img src="docs/screenshots/studies.png" alt="Studies" width="100%">
 
-- **Players and statistics:** a player report built from their analysed games: skills, phases, openings, pieces, tactics and game shapes, with performance-based part ratings. The **Prep** workspace combines a per-player explorer, games list and an engine evaluation column.
+### 4.13 Players and statistics
+
+Enter a Chess.com or Lichess username and ChessFritz downloads the public games, analyses them on your computer and builds a report. The screenshots below are from a real account analysed in the application.
+
+<img src="docs/screenshots/stats-overview.jpg" alt="Players and statistics: ratings per time control, Brilliant moves, blunders, move quality counts, overview" width="100%">
+
+- **Your Stats:** ratings per time control with their trend, **Brilliant moves** and **blunders** (each opens the list of positions), and move-quality counts per game (Great, Inaccuracy, Mistake, Blunder, Miss).
+- **Overview:** games analysed, score, Game Review accuracy, rating change over the period, and a win/draw/loss bar.
+- **Six part ratings** with a trend arrow: Openings, Tactics, Endgames, Advantage capitalisation, Resourcefulness and Time management. Each states how it was worked out. A **Strengths** and a **To work on** list follow from them.
+
+<img src="docs/screenshots/stats-part-ratings.jpg" alt="Part ratings and strengths" width="100%">
+
+- **Report sections:** Overview, Results, Openings, Tactics, Heatmap, Moves, Time, Calendar, Endgames, Advantage, Key positions, Train and Games.
+- **Openings:** your best and weakest openings, how long you stay in book, your average win chance after move 12, and per-opening score, accuracy and first-error move, with the games behind each row.
+
+<img src="docs/screenshots/stats-openings.jpg" alt="Openings report" width="100%">
+
+- **Tactics:** how often you find mates (mate in 2, 3, 4, 5+, back-rank), forks by piece and other tactics, against how often you miss them.
+
+<img src="docs/screenshots/stats-tactics.jpg" alt="Tactics report" width="100%">
+
+- **Filters:** by time control (Bullet, Blitz, Rapid, Correspondence), colour, and period (all time, last year, 90 days, 30 days).
+- **Compare** players side by side, **Puzzle practice** results, and an analysis speed setting (Turbo, Fast, Precise) with a choice of the newest 100, 250, 500 or all games.
+- The **Prep** workspace combines a per-player explorer, games list and an engine evaluation column.
 
 <img src="docs/screenshots/home.png" alt="Home and tabbed workspace" width="100%">
 
