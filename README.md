@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/logo.png" alt="ChessFritz logo" width="128" height="128">
+
 # ChessFritz
 
 **An offline-first chess analysis, training and play workstation for Windows.**
